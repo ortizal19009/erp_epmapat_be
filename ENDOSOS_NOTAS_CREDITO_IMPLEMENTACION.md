@@ -148,7 +148,7 @@ npx ng build --configuration development
 erp.nc-endosos.enabled=true
 erp.nc-endosos.maximo=1000000.00
 # Solo con politica institucional aprobada:
-erp.nc-endosos.entre-titulares=false
+erp.nc-endosos.entre-titulares=true
 ```
 
 8. Comprobar una operación aprobada por actores diferentes, reintentos, saldo en origen/destinos, uso posterior en caja y reportes.

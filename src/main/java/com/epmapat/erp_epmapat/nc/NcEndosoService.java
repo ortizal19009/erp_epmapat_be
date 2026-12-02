@@ -28,7 +28,7 @@ public class NcEndosoService {
  public NcEndosoService(JdbcTemplate db,ObjectMapper json,
  @Value("${erp.nc-endosos.enabled:${ERP_NC_ENDOSOS_ENABLED:true}}") boolean enabled,
  @Value("${erp.nc-endosos.maximo:1000000.00}") BigDecimal maximo,
- @Value("${erp.nc-endosos.entre-titulares:false}") boolean entreTitulares) {
+ @Value("${erp.nc-endosos.entre-titulares:${ERP_NC_ENDOSOS_ENTRE_TITULARES:true}}") boolean entreTitulares) {
   this.db=db;this.json=json;this.enabled=enabled;this.maximo=maximo;this.entreTitulares=entreTitulares;
  }
  private static final List<String> PERMISOS = List.of("CONSULTAR","SOLICITAR","AUTORIZAR","EJECUTAR","REVERTIR","REPORTES");

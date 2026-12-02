@@ -8,6 +8,14 @@ Ambas rutas Angular siguen requiriendo acceso a la ventana ntacredito.
 
 ## Despliegue
 
+Los endosos entre responsables distintos están permitidos por defecto. Docker
+Compose propaga `ERP_NC_ENDOSOS_ENTRE_TITULARES` con valor inicial `true`.
+También puede configurarse `erp.nc-endosos.entre-titulares=true` en Spring.
+Una configuración explícita en `false` conserva la restricción al mismo responsable.
+El cambio requiere desplegar el backend actualizado y reiniciarlo; no modifica
+responsables ni ejecuta endosos existentes. Se mantienen las validaciones de
+cuentas activas, destino distinto al origen, saldo y autorización.
+
 1. Desplegar el backend actualizado.
 2. La migracion src/main/resources/sql/2026-10-19_nc_endosos.sql debe estar
    aplicada antes de operar. No volver a ejecutarla si ya esta aplicada.

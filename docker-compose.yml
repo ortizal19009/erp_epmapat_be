@@ -4,6 +4,7 @@ services:
     image: erp_epmapat_be
     container_name: erp_epmapat_be
     environment:
+      - ERP_NC_ENDOSOS_ENTRE_TITULARES=${ERP_NC_ENDOSOS_ENTRE_TITULARES:-true}
       - OPERATIONS_API_KEY=${OPERATIONS_API_KEY:?Configura la misma clave interna que los microservicios}
       - ERP_MAIL_BASE_URL=${ERP_MAIL_BASE_URL:-http://192.168.0.33:9099}
       - ERP_SRI_BASE_URL=${ERP_SRI_BASE_URL:-http://192.168.0.33:9096}
