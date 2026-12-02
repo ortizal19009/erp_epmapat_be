@@ -1,6 +1,7 @@
 package com.epmapat.erp_epmapat.repositorio;
 
 import java.sql.Date;
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
@@ -16,7 +17,7 @@ public class AbonadosReporteConsulta {
         this.jdbc = jdbc;
     }
 
-    public List<Map<String, Object>> medidoresAntiguos(LocalDate fechaCorte) {
+    public List<Map<String, Object>> medidoresAntiguos(LocalDate fechaCorte, int anios, BigDecimal m3) {
         return jdbc.queryForList("""
             WITH ultimas AS (
                 SELECT DISTINCT ON (h.idabonado_abonados)
@@ -40,8 +41,8 @@ public class AbonadosReporteConsulta {
             LEFT JOIN rutas r ON r.idruta = a.idruta_rutas
             LEFT JOIN categorias cat ON cat.idcategoria = a.idcategoria_categorias
             JOIN ultimas l ON l.idabonado_abonados = a.idabonado
-            WHERE CAST(l.lecturaactual AS numeric) - a.lecturainicial > 5000
+            WHERE CAST(l.lecturaactual AS numeric) - a.lecturainicial > ?
             ORDER BY a.idabonado
-            """, Date.valueOf(fechaCorte.plusDays(1)), Date.valueOf(fechaCorte.minusYears(7)));
+            """, Date.valueOf(fechaCorte.plusDays(1)), Date.valueOf(fechaCorte.minusYears(anios)), m3);
     }
 }

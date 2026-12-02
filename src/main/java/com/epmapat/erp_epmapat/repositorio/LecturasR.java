@@ -827,8 +827,33 @@ public interface LecturasR extends JpaRepository<Lecturas, Long> {
 			JOIN facturas f ON l.idfactura = f.idfactura
 			WHERE l.idabonado_abonados = :idabonado
 			  AND f.fechaeliminacion IS NULL
-			ORDER BY e.idemision DESC
+			ORDER BY e.idemision DESC, l.idlectura DESC
 			LIMIT 12
 			""", nativeQuery = true)
 	List<com.epmapat.erp_epmapat.interfaces.ConsumoHistorialI> findHistorialConsumo(@Param("idabonado") Long idabonado);
+
+	@Query(value = """
+			SELECT a.idabonado, h.emision, h.mes, h.m3, h.total, h.pagado
+			FROM abonados a
+			CROSS JOIN LATERAL (
+			    SELECT e.emision,
+			           TO_CHAR(f.feccrea, 'TMMonth YYYY') AS mes,
+			           (l.lecturaactual - l.lecturaanterior) AS m3,
+			           f.totaltarifa AS total,
+			           f.pagado,
+			           e.idemision,
+			           l.idlectura
+			    FROM lecturas l
+			    JOIN emisiones e ON l.idemision = e.idemision
+			    JOIN facturas f ON l.idfactura = f.idfactura
+			    WHERE l.idabonado_abonados = a.idabonado
+			      AND f.fechaeliminacion IS NULL
+			    ORDER BY e.idemision DESC, l.idlectura DESC
+			    LIMIT 12
+			) h
+			WHERE a.idabonado IN (:ids)
+			ORDER BY a.idabonado, h.idemision DESC, h.idlectura DESC
+			""", nativeQuery = true)
+	List<com.epmapat.erp_epmapat.interfaces.ConsumoHistorialAbonadoI> findHistorialConsumoPorAbonados(
+			@Param("ids") List<Long> ids);
 }

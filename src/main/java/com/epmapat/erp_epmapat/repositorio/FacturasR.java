@@ -1192,6 +1192,7 @@ public interface FacturasR extends JpaRepository<Facturas, Long> {
 				and (f.fechacobro is null)
 					or f.estado = 3)
 				and f.fechaconvenio is null
+				and COALESCE(f.swinteres, false) = false
 				and f.fechaeliminacion is null
 			""", nativeQuery = true)
 	public List<FacSinCobrar> getIdsFromFacturasSincobrar();
@@ -1259,6 +1260,7 @@ public interface FacturasR extends JpaRepository<Facturas, Long> {
 			            OR f.estado = 3
 			          )
 			      AND f.fechaconvenio   IS NULL
+			      AND COALESCE(f.swinteres, false) = false
 			      AND f.fechaeliminacion IS NULL
 			      AND (rf.estado <> 0 OR rf.estado IS NULL)
 			    GROUP BY
@@ -1287,6 +1289,7 @@ public interface FacturasR extends JpaRepository<Facturas, Long> {
 			  AND f.totaltarifa > 0
 			  AND ((f.estado IN (1, 2) AND f.fechacobro IS NULL) OR f.estado = 3)
 			  AND f.fechaconvenio IS NULL
+			  AND COALESCE(f.swinteres, false) = false
 			  AND f.fechaeliminacion IS NULL
 			GROUP BY f.idfactura, f.formapago, e.feccrea, f.feccrea, f.fechatransferencia, cuota.fecha
 			""", nativeQuery = true)

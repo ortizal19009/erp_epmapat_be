@@ -1,5 +1,6 @@
 package com.epmapat.erp_epmapat.servicio;
 
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -10,6 +11,7 @@ import org.springframework.stereotype.Service;
 import com.epmapat.erp_epmapat.DTO.LecturaDto;
 import com.epmapat.erp_epmapat.DTO.SmartSyncResponseDto;
 import com.epmapat.erp_epmapat.DTO.SmartSyncSummaryDto;
+import com.epmapat.erp_epmapat.interfaces.ConsumoHistorialAbonadoI;
 import com.epmapat.erp_epmapat.mappers.LecturaMapper;
 import com.epmapat.erp_epmapat.modelo.Abonados;
 import com.epmapat.erp_epmapat.modelo.Clientes;
@@ -39,7 +41,8 @@ public class MobileSyncService {
     private final NacionalidadR nacionalidadR;
     private final Pliego24R pliego24R;
 
-    public SmartSyncResponseDto getSmartSyncData(Long idusuario, Long idemision, List<String> modulos) {
+    public SmartSyncResponseDto getSmartSyncData(Long idusuario, Long idemision, List<String> modulos,
+            boolean incluirHistorialConsumo) {
         List<String> upperModulos = modulos == null
                 ? List.of()
                 : modulos.stream()
@@ -106,6 +109,7 @@ public class MobileSyncService {
 
         return SmartSyncResponseDto.builder()
                 .lecturas(lecturasDto)
+                .historialConsumo(incluirHistorialConsumo ? cargarHistorialConsumo(abonados) : null)
                 .abonados(abonados)
                 .clientes(clientes)
                 .rutas(rutas)
@@ -120,5 +124,16 @@ public class MobileSyncService {
                         .lecturas(lecturasDto.size())
                         .build())
                 .build();
+    }
+
+    private List<ConsumoHistorialAbonadoI> cargarHistorialConsumo(List<Abonados> abonados) {
+        List<Long> ids = abonados.stream().map(Abonados::getIdabonado).toList();
+        List<ConsumoHistorialAbonadoI> historial = new ArrayList<>();
+        int lote = 1000;
+        for (int inicio = 0; inicio < ids.size(); inicio += lote) {
+            historial.addAll(lecturasR.findHistorialConsumoPorAbonados(
+                    ids.subList(inicio, Math.min(inicio + lote, ids.size()))));
+        }
+        return historial;
     }
 }

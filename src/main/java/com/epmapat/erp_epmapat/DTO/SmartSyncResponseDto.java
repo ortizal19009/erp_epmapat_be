@@ -2,6 +2,9 @@ package com.epmapat.erp_epmapat.DTO;
 
 import java.util.List;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.epmapat.erp_epmapat.interfaces.ConsumoHistorialAbonadoI;
+
 import com.epmapat.erp_epmapat.interfaces.mobile.NovedadesMobile;
 import com.epmapat.erp_epmapat.modelo.Abonados;
 import com.epmapat.erp_epmapat.modelo.Categorias;
@@ -24,5 +27,7 @@ public class SmartSyncResponseDto {
     private List<NovedadesMobile> novedades;
     private List<Nacionalidad> nacionalidades;
     private List<Pliego24Dto> pliegos;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private List<ConsumoHistorialAbonadoI> historialConsumo;
     private SmartSyncSummaryDto resumen;
 }

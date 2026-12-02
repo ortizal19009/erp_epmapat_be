@@ -64,6 +64,9 @@ public class InteresServicio {
 	}
 
 	public Object facturaid(Long idfactura) {
+		if (InteresUtils.excluidaDelCalculo(s_factura.findById(idfactura).orElse(null))) {
+			return BigDecimal.ZERO;
+		}
 		List<FacIntereses> factura = s_lectura.getForIntereses(idfactura);
 
 		if (factura.isEmpty()) {
@@ -235,7 +238,7 @@ public class InteresServicio {
     // ===== Versión configurable =====
     public BigDecimal calcularInteresFactura(Long idfactura, LocalDate hoy, ReglaInteres regla) {
         var facturaCabecera = s_factura.findById(idfactura).orElse(null);
-        if (facturaCabecera != null && Boolean.TRUE.equals(facturaCabecera.getSwinteres())) {
+        if (InteresUtils.excluidaDelCalculo(facturaCabecera)) {
             return BigDecimal.ZERO.setScale(InteresUtils.SCALE_MONEY, RoundingMode.UP);
         }
 

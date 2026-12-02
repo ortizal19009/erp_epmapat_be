@@ -10,12 +10,19 @@ import java.util.List;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+import com.epmapat.erp_epmapat.modelo.Facturas;
+
 public final class InteresUtils {
     private InteresUtils() {}
 
     public static final MathContext MC = new MathContext(16, RoundingMode.UP);
     public static final int SCALE_MONEY = 2;
     public static final int SCALE_PERCENT = 10;
+
+    public static boolean excluidaDelCalculo(Facturas factura) {
+        return factura != null && (factura.getFechaconvenio() != null
+                || Boolean.TRUE.equals(factura.getSwinteres()));
+    }
 
     public static BigDecimal bd(Object v) {
         if (v == null) return BigDecimal.ZERO;

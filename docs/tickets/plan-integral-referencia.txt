@@ -1,0 +1,387 @@
+ERP EPMAPA-T — Plan integral de implementación del módulo de Tickets y Atención Ciudadana
+Versión: 1.0 · Fecha: 2026-11-13 · Estado: propuesta técnica para agente de programación, no ejecutada.
+0. Mandato al agente y alcance
+Implementar un sistema institucional de tickets sobre el ERP EPMAPA-T existente, sin sustituir ni eliminar registros históricos. Decisiones confirmadas: asignación mixta (reglas automáticas + decisión supervisora) y seguimiento completo (actuaciones, inicio/fin, tiempo efectivo, visitas, colaboradores, materiales, evidencias y solución). Stack: backend Spring Boot/JPA, PostgreSQL, frontend Angular, JasperReports; integración posterior con OpenWA mediante API REST y patrón outbox.
+Regla de trabajo: antes de modificar código, inspeccionar el repositorio real, versiones de Java/Spring/Angular, mecanismo de autenticación, usuarios, departamentos, módulos, catálogos, migraciones y nomenclatura; adaptar todos los ejemplos al proyecto. No asumir que los esquemas SQL de este documento coinciden exactamente con la base actual. Trabajar en rama y ambiente de pruebas, con respaldo verificable y migraciones reversibles cuando sea posible.
+0.1 Evidencia de estado actual (documento suministrado)
+La revisión estática del 13/11/2026 indica: `reclamos` y `tpreclamo` tienen CRUD REST; `ReclamosApi` expone `GET/POST /reclamos`, `GET/PUT/DELETE /reclamos/{idreclamo}`. `Reclamos` contiene `observacion`, `referencia`, `fechaasignacion`, `estado`, `referenciadireccion`, `piso`, `departamento`, `fechamaxcontesta`, `fechacontesta`, `contestacion`, `fechaterminacion`, `responsablereclamo`, `modulo`, `notificacion`, `estadonotificacion`, tipo, módulo y auditoría. Sus fechas son `@Temporal(DATE)`, sin hora. `referencia` no tiene semántica de cuenta confirmada. El `PUT` sobrescribe campos con valores nulos, incluida auditoría recibida del cliente; `DELETE` presenta una respuesta booleana defectuosa. No se verificaron frontend, producción, seguridad global, pruebas HTTP ni datos reales. Existen dos mapeos JPA para `tpreclamo` (`Tpreclamo` y `TpReclamoM`). Estos hallazgos deben confirmarse en el código vigente antes de intervenir.
+El archivo Excel «Atención a usuarios 2026» se usará para un mapeo de categorías y reportes históricos solo después de validar sus hojas, encabezados, fórmulas y semántica con el responsable funcional. No asumir que sus totales son tickets individuales.
+1. Objetivos y criterios de éxito
+Registrar cada atención con folio único, fecha/hora, canal, solicitante, cuenta opcional, categoría, prioridad, descripción y adjuntos.
+Gestionar asignaciones y derivaciones entre departamentos, con un responsable principal, supervisor y colaboradores.
+Registrar todas las actuaciones con fechas y horas reales, tiempos efectivos, visitas, recursos, resultados y evidencias.
+Medir SLA de primera respuesta y resolución, tanto calendario como horario hábil, sin reinicios indebidos por derivación.
+Resolver, validar, cerrar y reabrir con trazabilidad; no borrar historial.
+Consultar bandejas paginadas, dashboard y reportes PDF/XLSX conciliables con las consultas SQL.
+Integrar canales manuales y, por fases, OpenWA con protección contra duplicados y reintentos.
+No alcance inicial: portal ciudadano público, geolocalización en tiempo real de cuadrillas, firma digital certificada, inventario/consumo contable de materiales, envío automático masivo sin consentimiento, IA que cierre tickets sin revisión humana.
+2. Roles, visibilidad y responsabilidades
+Rol lógico	Alcance	Acciones
+`TICKET_ADMIN`	Global	Catálogos, reglas, calendarios, permisos, auditoría técnica
+`TICKET_OPERADOR`	Su unidad / tickets creados	Crear, complementar, clasificar, consultar y solicitar derivación
+`TICKET_SUPERVISOR`	Departamentos autorizados	Aceptar/derivar, asignar, priorizar, autorizar suspensión, validar solución
+`TICKET_TECNICO`	Tickets asignados/colaboraciones	Actuaciones, visitas, tiempos, materiales, adjuntos, proponer solución
+`TICKET_COORDINADOR`	Global según política	Escalamiento, supervisión, reapertura excepcional, informes
+`TICKET_GERENCIA_LECTURA`	Global autorizado	Dashboard, reportes, lectura con protección de datos
+`TICKET_INTEGRACION`	Canal específico	Crear/consultar eventos permitidos mediante credencial de servicio
+Reutilizar los IDs reales de usuarios y departamentos; nunca basar autorizaciones en nombres libres. Relación N:M usuario-departamento y roles según estructura existente. Un ticket tiene un departamento y responsable principal vigentes; admite colaboradores y subintervenciones sin crear tickets duplicados. El supervisor puede sustituir la sugerencia automática con motivo obligatorio. La asignación automática se registra como propuesta, no como aceptación silenciosa del técnico salvo regla explícita.
+3. Modelo funcional y reglas de negocio
+3.1 Campos del ticket
+Folio `AT-AAAA-NNNNNN` (único y generado en backend), tipo/categoría/subcategoría, canal, origen externo e identificador externo, cuenta opcional (ID real, nunca interpretar `referencia` sin confirmar), solicitante y contacto, dirección/sector/GPS opcionales, prioridad, estado, condición SLA, departamento y responsable principal, supervisor, creación, primera respuesta, resolución, cierre, vencimientos, descripción, solución, causa, conformidad, versión, creador/modificador y marcas de auditoría.
+El sistema permite tickets sin cuenta: fuga en vía pública, alcantarillado o consultas generales. Validar cuenta contra ERP cuando se proporcione; conservar instantánea mínima de identificación para trazabilidad, sin duplicar datos personales innecesarios.
+3.2 Estados y transiciones
+Estados canónicos: `REGISTRADO`, `PENDIENTE_ASIGNACION`, `ASIGNADO`, `EN_ATENCION`, `EN_ESPERA`, `RESUELTO`, `CERRADO`, `CANCELADO`, `NO_PROCEDE`. `REABIERTO` es evento que devuelve a `ASIGNADO` o `EN_ATENCION`; conservar conteo y fecha de reapertura. `DUPLICADO` es resultado de cierre/cancelación con referencia obligatoria al ticket principal, no un estado que esconda el ticket.
+Desde	Hacia	Actor / condición
+REGISTRADO	PENDIENTE_ASIGNACION	Automático al crear si no hay asignación confirmada
+REGISTRADO / PENDIENTE_ASIGNACION	ASIGNADO	Supervisor o regla autorizada, responsable válido
+ASIGNADO	EN_ATENCION	Responsable inicia intervención
+EN_ATENCION	EN_ESPERA	Motivo, fecha y responsable de espera; política SLA explícita
+EN_ESPERA	EN_ATENCION	Se registra fin de espera
+ASIGNADO / EN_ATENCION / EN_ESPERA	RESUELTO	Solución, resultado, fecha, evidencia si la categoría exige
+RESUELTO	CERRADO	Validación, usuario y motivo/conformidad; política de autocierre configurable
+REGISTRADO / PENDIENTE_ASIGNACION / ASIGNADO / EN_ATENCION	CANCELADO / NO_PROCEDE	Motivo y autorización según política
+RESUELTO / CERRADO	ASIGNADO / EN_ATENCION	Reapertura autorizada y justificada; conservar ciclo previo
+No permitir cambios arbitrarios del campo `estado` desde `PUT`. Todas las transiciones deben crear evento inmutable en la misma transacción. La condición `VENCIDO` se calcula con vencimiento y estado; no es estado de negocio. Definir una ruta rápida de primer contacto para consultas resueltas por operador con actuación y respuesta registradas.
+3.3 Asignación mixta
+La categoría determina departamento recomendado, prioridad y SLA; si no existe regla, cola general.
+El supervisor acepta o cambia departamento/responsable. Cambio exige motivo.
+Se registra historial de asignación (inicio, fin, asignador, receptor, aceptación, motivo).
+Una derivación nunca cambia el folio ni reinicia SLA por defecto.
+Permitir colaboraciones entre departamentos; el responsable principal conserva rendición de cuentas.
+Si no hay responsable disponible, el ticket permanece en cola supervisada, visible en dashboard.
+Para asignación automática por carga, aplicar regla determinista, límites de capacidad, disponibilidad y opción de anulación manual; dejar evidencia de la regla aplicada.
+3.4 Seguimiento completo
+Cada actuación registra tipo (`CONTACTO`, `DIAGNOSTICO`, `VISITA`, `TRABAJO`, `DERIVACION`, `RESPUESTA`, `SOLUCION`, `OTRO`), descripción, actor, visibilidad (`INTERNA`/`CIUDADANO`), fecha de inicio y fin, duración efectiva validada, ubicación opcional, resultado, colaboradores, materiales (descripción, cantidad, unidad; sin afectar inventario), archivos y referencia a la asignación. Permitir actuaciones sin duración para comunicaciones, pero exigir tiempos a trabajos y visitas según política. Evitar superposición de intervalos de trabajo del mismo responsable cuando se use para productividad; diferenciar tiempo efectivo declarado del tiempo transcurrido.
+Una solución debe indicar causa identificada, acción correctiva, resultado, fecha/hora, responsable, evidencia obligatoria por categoría y si se notificó al ciudadano. Cierre y resolución son momentos distintos.
+3.5 Duplicados e incidentes relacionados
+Buscar posibles coincidencias por categoría, cuenta/ubicación, ventana temporal y texto, sin impedir automáticamente el registro de un reporte ciudadano. Vincular como duplicado al incidente principal con decisión y auditoría; mantener canal, persona y fecha de cada reporte. No fusionar datos personales entre ciudadanos sin necesidad.
+4. SLA y calendario
+Políticas configurables por categoría + prioridad + tipo de calendario. Ejemplos no aprobados: crítica primera respuesta 15 min/resolución 2 h; alta 1 h/8 h; normal 4 h/24 h; baja 8 h/72 h. Validar formalmente los plazos con EPMAPA-T antes de activarlos.
+Guardar `sla_policy_id` y snapshot de la política aplicable en creación para que cambios futuros no reescriban el pasado.
+Calcular vencimientos desde `created_at` usando calendario hábil por zona `America/Guayaquil`, feriados, fines de semana, horarios y excepciones. Emergencias pueden ser 24/7.
+Guardar eventos de pausa/reanudación autorizados; distinguir pausa justificada y tiempo total. El SLA de primera respuesta termina con respuesta comunicada al ciudadano, no con una nota interna o mera asignación.
+La reasignación no reinicia vencimientos. La reapertura conserva los indicadores del primer ciclo y agrega un nuevo ciclo de resolución con regla explícita.
+Alertas al 80%, 100% y escalamiento configurable; notificaciones idempotentes y no duplicadas.
+Registrar métricas de calendario y hábiles; los reportes deben especificar cuál usan.
+No calcular horas mediante resta de `DATE` sin hora; almacenar `TIMESTAMPTZ` y emitir ISO-8601 UTC por API.
+5. Diseño de datos PostgreSQL y migraciones
+5.1 Estrategia
+Preferencia: migración incremental de `reclamos` existente con columnas nuevas `NULL` al principio, backfill gradual, constraints tras auditoría de datos, vistas de compatibilidad si son necesarias. No cambiar el tipo de columnas `DATE` históricas sin análisis; crear columnas `*_at TIMESTAMPTZ` nuevas y conservar fecha original para procedencia. Conservar `tpreclamo` y corregir mapeo JPA duplicado de manera controlada. Verificar nombres de PK/FK y versión Flyway existente.
+5.2 SQL de referencia (adaptar nombres reales antes de ejecutar)
+```sql
+-- Vxxx__tickets_core.sql — EJEMPLO, no ejecutar sin inspección del esquema
+CREATE SEQUENCE IF NOT EXISTS ticket_folio_seq START WITH 1;
+ALTER TABLE reclamos ADD COLUMN IF NOT EXISTS folio VARCHAR(32);
+ALTER TABLE reclamos ADD COLUMN IF NOT EXISTS canal_codigo VARCHAR(32);
+ALTER TABLE reclamos ADD COLUMN IF NOT EXISTS estado_ticket VARCHAR(32);
+ALTER TABLE reclamos ADD COLUMN IF NOT EXISTS prioridad_codigo VARCHAR(16);
+ALTER TABLE reclamos ADD COLUMN IF NOT EXISTS departamento_responsable_id BIGINT;
+ALTER TABLE reclamos ADD COLUMN IF NOT EXISTS responsable_usuario_id BIGINT;
+ALTER TABLE reclamos ADD COLUMN IF NOT EXISTS cuenta_id BIGINT;
+ALTER TABLE reclamos ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ;
+ALTER TABLE reclamos ADD COLUMN IF NOT EXISTS first_response_at TIMESTAMPTZ;
+ALTER TABLE reclamos ADD COLUMN IF NOT EXISTS resolved_at TIMESTAMPTZ;
+ALTER TABLE reclamos ADD COLUMN IF NOT EXISTS closed_at TIMESTAMPTZ;
+ALTER TABLE reclamos ADD COLUMN IF NOT EXISTS sla_first_due_at TIMESTAMPTZ;
+ALTER TABLE reclamos ADD COLUMN IF NOT EXISTS sla_resolution_due_at TIMESTAMPTZ;
+ALTER TABLE reclamos ADD COLUMN IF NOT EXISTS version BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE reclamos ADD COLUMN IF NOT EXISTS source_system VARCHAR(32);
+ALTER TABLE reclamos ADD COLUMN IF NOT EXISTS source_external_id VARCHAR(128);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_reclamos_folio ON reclamos(folio) WHERE folio IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_reclamos_external ON reclamos(source_system, source_external_id)
+  WHERE source_system IS NOT NULL AND source_external_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS ix_reclamos_bandeja ON reclamos(estado_ticket, departamento_responsable_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS ix_reclamos_responsable ON reclamos(responsable_usuario_id, estado_ticket);
+CREATE INDEX IF NOT EXISTS ix_reclamos_sla ON reclamos(sla_resolution_due_at) WHERE closed_at IS NULL;
+```
+Atención: `created_at` de registros históricos no debe inferirse con una hora ficticia: usar fecha original con indicador de precisión `DATE_ONLY` o dejar hora desconocida, excluyéndolos de métricas horarias. Definir `folio` único con secuencia y prefijo anual en servicio dentro de transacción; una secuencia global evita colisiones aunque haya saltos. La unicidad externa puede requerir `(source_system, source_external_id, event_type)` en tabla de inbox si un mensaje origina múltiples eventos.
+```sql
+-- Vxxy__tickets_tracking.sql — modelo base propuesto
+CREATE TABLE ticket_evento (
+ id BIGSERIAL PRIMARY KEY, reclamo_id BIGINT NOT NULL REFERENCES reclamos(idreclamo),
+ tipo VARCHAR(40) NOT NULL, estado_anterior VARCHAR(32), estado_nuevo VARCHAR(32),
+ actor_usuario_id BIGINT, motivo TEXT, datos_json JSONB,
+ ocurrido_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX ix_ticket_evento_ticket ON ticket_evento(reclamo_id, ocurrido_at, id);
+
+CREATE TABLE ticket_asignacion (
+ id BIGSERIAL PRIMARY KEY, reclamo_id BIGINT NOT NULL REFERENCES reclamos(idreclamo),
+ departamento_id BIGINT NOT NULL, usuario_responsable_id BIGINT,
+ asignado_por_id BIGINT NOT NULL, regla_origen VARCHAR(64), motivo TEXT,
+ inicio_at TIMESTAMPTZ NOT NULL DEFAULT now(), fin_at TIMESTAMPTZ,
+ aceptado_at TIMESTAMPTZ,
+ CHECK (fin_at IS NULL OR fin_at >= inicio_at)
+);
+CREATE INDEX ix_ticket_asignacion_ticket ON ticket_asignacion(reclamo_id, inicio_at DESC);
+CREATE UNIQUE INDEX uq_ticket_asignacion_actual ON ticket_asignacion(reclamo_id) WHERE fin_at IS NULL;
+
+CREATE TABLE ticket_actuacion (
+ id BIGSERIAL PRIMARY KEY, reclamo_id BIGINT NOT NULL REFERENCES reclamos(idreclamo),
+ asignacion_id BIGINT REFERENCES ticket_asignacion(id),
+ tipo VARCHAR(32) NOT NULL, descripcion TEXT NOT NULL,
+ visibilidad VARCHAR(16) NOT NULL DEFAULT 'INTERNA',
+ usuario_id BIGINT NOT NULL, inicio_at TIMESTAMPTZ, fin_at TIMESTAMPTZ,
+ minutos_efectivos INTEGER, resultado TEXT,
+ creado_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+ CHECK (fin_at IS NULL OR inicio_at IS NOT NULL),
+ CHECK (fin_at IS NULL OR fin_at >= inicio_at),
+ CHECK (minutos_efectivos IS NULL OR minutos_efectivos >= 0),
+ CHECK (visibilidad IN ('INTERNA','CIUDADANO'))
+);
+CREATE INDEX ix_ticket_actuacion_ticket ON ticket_actuacion(reclamo_id, creado_at DESC);
+
+CREATE TABLE ticket_colaborador (
+ actuacion_id BIGINT NOT NULL REFERENCES ticket_actuacion(id), usuario_id BIGINT NOT NULL,
+ rol VARCHAR(40), PRIMARY KEY(actuacion_id, usuario_id)
+);
+CREATE TABLE ticket_material (
+ id BIGSERIAL PRIMARY KEY, actuacion_id BIGINT NOT NULL REFERENCES ticket_actuacion(id),
+ descripcion VARCHAR(200) NOT NULL, cantidad NUMERIC(14,3) NOT NULL CHECK (cantidad > 0),
+ unidad VARCHAR(30) NOT NULL
+);
+CREATE TABLE ticket_adjunto (
+ id BIGSERIAL PRIMARY KEY, reclamo_id BIGINT NOT NULL REFERENCES reclamos(idreclamo),
+ actuacion_id BIGINT REFERENCES ticket_actuacion(id), storage_key VARCHAR(512) NOT NULL,
+ nombre_original VARCHAR(255) NOT NULL, mime_type VARCHAR(100) NOT NULL,
+ bytes BIGINT NOT NULL CHECK (bytes > 0), sha256 CHAR(64),
+ cargado_por_id BIGINT NOT NULL, cargado_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+ visibilidad VARCHAR(16) NOT NULL DEFAULT 'INTERNA'
+);
+CREATE TABLE ticket_sla_evento (
+ id BIGSERIAL PRIMARY KEY, reclamo_id BIGINT NOT NULL REFERENCES reclamos(idreclamo),
+ tipo VARCHAR(24) NOT NULL, motivo TEXT, autorizado_por_id BIGINT,
+ ocurrido_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE ticket_relacion (
+ id BIGSERIAL PRIMARY KEY, ticket_origen_id BIGINT NOT NULL REFERENCES reclamos(idreclamo),
+ ticket_destino_id BIGINT NOT NULL REFERENCES reclamos(idreclamo),
+ tipo VARCHAR(24) NOT NULL, creado_por_id BIGINT NOT NULL,
+ creado_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+ CHECK(ticket_origen_id <> ticket_destino_id), UNIQUE(ticket_origen_id,ticket_destino_id,tipo)
+);
+```
+5.3 Tablas adicionales y decisiones de diseño
+Crear por migraciones separadas:
+`ticket_categoria` (jerarquía, activo, tipo heredado `tpreclamo`), `ticket_regla_asignacion` (categoría, prioridad, departamento, peso/orden, vigencia), `ticket_canal`.
+`ticket_sla_politica` (tipo, prioridad, minutos respuesta/resolución, calendario, vigencia), `ticket_calendario`, `ticket_calendario_horario`, `ticket_feriado`, `ticket_sla_ciclo` (apertura/reapertura, vencimientos, pausas, resultados y snapshot).
+`ticket_notificacion_outbox` (evento, destinatario, canal, payload, estado, intentos, próximo intento, error, clave idempotente) y `ticket_integracion_inbox` (proveedor, evento externo, hash, procesado, error).
+`ticket_contacto`/snapshot del solicitante solo si no existe entidad adecuada en ERP; referencias a cliente/cuenta mediante FK reales verificadas.
+`ticket_solucion` (ciclo, diagnóstico, solución, resultado, resuelto_por, resuelto_at, validación, conformidad) para preservar soluciones anteriores a reapertura.
+Usar FK reales a tablas existentes solo después de comprobar tipos y cardinalidad. Agregar índices compuestos por filtros reales. Nunca usar eliminación física de eventos/actuaciones; rectificaciones con evento de corrección y autoría.
+5.4 Backfill y compatibilidad
+Inventariar registros históricos y valores distintos de `estado`, `referencia`, `departamento` y `responsablereclamo`.
+Crear matriz de correspondencia aprobada entre estados antiguos y nuevos; conservar valor original.
+Migrar registros en lotes con reporte de reconciliación; `fecha` histórica sin hora exacta queda marcada `DATE_ONLY`.
+Mantener endpoints antiguos mientras se migra frontend; bloquear o restringir PUT/DELETE antiguos para impedir bypass de reglas, coordinando consumidores.
+Validar conteos, integridad referencial, tipos y reportes antes de imponer `NOT NULL`.
+Ejecutar prueba de restauración de respaldo y plan de rollback de aplicación; migraciones destructivas no permitidas en primera entrega.
+6. Contratos REST v1
+Prefijo sugerido `/api/v1/tickets` (verificar gateway actual). Respuesta JSON con `id`, `folio`, `estado`, `version`, marcas de tiempo ISO-8601 y enlaces de recursos. Paginación server-side `page`, `size`, `sort` con límites; filtros `desde`, `hasta`, `estado`, `canal`, `categoriaId`, `departamentoId`, `responsableId`, `prioridad`, `sla`, `cuenta`, `texto`. No exponer entidades JPA ni datos personales innecesarios.
+Método	Ruta	Operación / permisos
+POST	`/api/v1/tickets`	Crear (operador/integración)
+GET	`/api/v1/tickets`	Bandeja filtrada y paginada (scope por rol)
+GET	`/api/v1/tickets/{id}`	Detalle, permisos por alcance
+PATCH	`/api/v1/tickets/{id}/datos`	Campos permitidos, con versión
+POST	`/api/v1/tickets/{id}/asignaciones`	Aceptar/derivar/asignar, supervisor
+POST	`/api/v1/tickets/{id}/actuaciones`	Crear actuación completa
+GET	`/api/v1/tickets/{id}/historial`	Eventos y actuaciones paginados
+POST	`/api/v1/tickets/{id}/transiciones`	Iniciar, esperar, reanudar, resolver, cerrar, reabrir
+POST	`/api/v1/tickets/{id}/soluciones`	Diagnóstico y solución documentada
+POST	`/api/v1/tickets/{id}/adjuntos`	Subida validada con antivirus/almacenamiento seguro
+GET	`/api/v1/tickets/{id}/adjuntos/{adjuntoId}`	Descarga autorizada
+GET	`/api/v1/tickets/dashboard`	KPIs con filtros y corte temporal
+GET	`/api/v1/tickets/reportes/{codigo}`	PDF/XLSX bajo autorización
+GET/POST/PATCH	`/api/v1/tickets/catalogos/...`	Catálogos/reglas/SLA, permisos admin
+POST	`/api/v1/integraciones/openwa/eventos`	Ingesta autenticada, idempotente
+6.1 Ejemplo de creación
+```json
+POST /api/v1/tickets
+Idempotency-Key: openwa:msg-abc123
+{
+  "canal": "WHATSAPP", "categoriaId": 12,
+  "cuentaNumero": "1106", "prioridadSolicitada": "ALTA",
+  "descripcion": "Fuga frente al domicilio",
+  "solicitante": {"nombre": "Ciudadano ejemplo", "telefono": "+593000000000"},
+  "ubicacion": {"direccion": "Referencia de ejemplo"},
+  "origen": {"sistema": "OPENWA", "idExterno": "msg-abc123"}
+}
+```
+Respuesta `201 Created` con folio, estado, asignación sugerida, `createdAt` y vencimientos; `Location` al detalle. El backend obtiene el usuario desde el contexto autenticado y decide prioridad efectiva, no confía ciegamente en la solicitada.
+6.2 Ejemplo de asignación mixta
+```json
+POST /api/v1/tickets/125/asignaciones
+{
+  "version": 3,
+  "departamentoId": 8,
+  "responsableUsuarioId": 47,
+  "modo": "MANUAL_SUPERVISOR",
+  "motivo": "Requiere inspección de cuadrilla de agua potable"
+}
+```
+6.3 Ejemplo de actuación completa
+```json
+POST /api/v1/tickets/125/actuaciones
+{
+  "tipo": "VISITA", "descripcion": "Inspección y reparación de fuga",
+  "inicioAt": "2026-11-13T09:10:00-05:00",
+  "finAt": "2026-11-13T10:35:00-05:00",
+  "minutosEfectivos": 75,
+  "resultado": "Fuga reparada y servicio normalizado",
+  "colaboradoresUsuarioIds": [48,49],
+  "materiales": [{"descripcion":"Acople", "cantidad":1, "unidad":"unidad"}],
+  "visibilidad": "INTERNA"
+}
+```
+Validar que `finAt >= inicioAt`, duración coherente (si difiere, justificar), actor autorizado, ticket editable, adjuntos relacionados al ticket y materiales con cantidad positiva. No aceptar timestamps de auditoría arbitrarios; `creadoAt` se asigna en servidor.
+6.4 Transición y errores
+```json
+POST /api/v1/tickets/125/transiciones
+{"version": 4, "accion": "RESOLVER", "solucionId": 90, "motivo": "Trabajo concluido"}
+```
+Respuestas: `400` datos inválidos, `401` sin autenticación, `403` sin permisos, `404` no encontrado o no visible, `409` conflicto de versión/estado/idempotencia, `422` transición o regla de negocio incumplida, `429` límite por integración, `500` error interno. Error estándar con `code`, `message`, `fieldErrors`, `correlationId`, sin trazas ni PII. Para modificaciones usar `version` o `If-Match` y responder 409 en conflicto.
+7. Backend Spring Boot — estructura y transacciones
+Paquetes orientativos: `ticket/api`, `ticket/dto`, `ticket/domain`, `ticket/repository`, `ticket/service`, `ticket/security`, `ticket/sla`, `ticket/report`, `ticket/integration`, `ticket/job`. Reutilizar convenciones reales del proyecto. Servicios: `TicketCommandService`, `TicketQueryService`, `TicketAssignmentService`, `TicketActionService`, `TicketWorkflowService`, `TicketSlaService`, `TicketNotificationService`, `TicketReportingService`.
+Pseudocódigo obligatorio para una transición:
+```java
+@Transactional
+public TicketDto transition(long id, TransitionRequest req, Principal actor) {
+    Ticket t = repo.findByIdForUpdate(id).orElseThrow(NotFound::new);
+    authorization.assertCanTransition(actor, t, req.action());
+    versionGuard.assertMatches(t.getVersion(), req.version());
+    workflow.assertAllowed(t.getEstado(), req.action());
+    workflow.validateRequiredData(t, req);
+    TicketEstado old = t.getEstado();
+    workflow.apply(t, req, clock.instant());
+    eventoRepo.save(TicketEvento.of(t, old, t.getEstado(), actor, req.motivo()));
+    outboxRepo.save(NotificationEvent.forTransition(t, req.action()));
+    return mapper.toDto(repo.save(t));
+}
+```
+Implementar `@Version` y bloqueo optimista para actualizaciones ordinarias; bloqueo pesimista en operaciones críticas que modifican simultáneamente responsable/estado/SLA si es necesario. No llamar OpenWA, SMTP ni Jasper dentro de la transacción de escritura; publicar outbox en la misma transacción y despachar después con reintentos. Para creación externa, insertar clave idempotente única; dos solicitudes simultáneas del mismo mensaje deben devolver el mismo ticket, no dos.
+Autorización en método y consulta: filtrar por alcance departamental en repositorio, no solo ocultar botones en Angular. Auditoría y `created_at` desde servidor. Logs estructurados con `correlationId`, sin teléfonos completos ni textos sensibles. Aplicar límites de tamaño, MIME permitido, análisis de malware, almacenamiento fuera del webroot y descargas con permisos.
+8. Angular — módulos y experiencia
+Crear rutas y componentes (nombres adaptables):
+`/atencion/tickets`: `TicketListComponent` con búsqueda paginada, filtros guardables, indicadores SLA y acciones autorizadas.
+`/atencion/tickets/nuevo`: `TicketCreateComponent`, búsqueda de abonado/cuenta, canal, categoría, descripción, geolocalización opcional, adjuntos, detección de posibles duplicados.
+`/atencion/tickets/:id`: `TicketDetailComponent`, resumen, cronología, asignaciones, SLA, actuaciones, visitas, colaboradores, materiales, adjuntos, soluciones y notificaciones.
+`/atencion/mis-tickets`: cola personal.
+`/atencion/supervision`: cola departamental, sin asignar, vencidos, escalados, reasignaciones.
+`/atencion/dashboard`: indicadores, gráficos y filtros temporales.
+`/atencion/reportes`: reportes con exportación y parámetros.
+`/atencion/configuracion`: catálogos, reglas de asignación, SLA, calendarios, permisos.
+Servicios Angular tipados: `TicketApiService`, `TicketCatalogService`, `TicketDashboardService`, `TicketReportService`. Usar formularios reactivos, validación coherente con backend, `HttpInterceptor` de autenticación y correlación, tratamiento de 409, accesibilidad, paginación real, estados de carga y confirmación para acciones irreversibles. La interfaz no debe permitir modificar eventos históricos; mostrar correcciones como nuevos eventos.
+9. OpenWA y canales externos
+Integrar con la plataforma de Atención Ciudadana planificada (OpenWA + FastAPI/IA híbrida) a través de una API REST del ERP. El ERP es dueño del ticket y su estado; FastAPI/OpenWA actúa como canal y no escribe directamente en PostgreSQL del ERP.
+Flujo: mensaje entrante -> OpenWA -> adaptador FastAPI o integración autorizada -> normalizar evento -> inbox idempotente -> crear/adjuntar ticket -> responder folio -> asignación -> cambios de estado -> outbox -> notificación WhatsApp/correo -> estado de entrega. Los mensajes de seguimiento se asocian a ticket existente por folio/identificador y contexto, con verificación de identidad antes de exponer datos de cuenta. Un mensaje de WhatsApp no debe crear automáticamente un ticket por cada saludo; usar reglas explícitas de intención y confirmación del ciudadano.
+Autenticación servicio-servicio, TLS, rotación de credenciales, límites de tasa, validación de firma/token según infraestructura, consentimiento/plantillas cuando aplique, protección de datos y retención. Guardar IDs externos, correlación, intentos y errores. No confundir «aceptado por cola» con «entregado al ciudadano». Si OpenWA está caído, los tickets y eventos permanecen persistidos y se reintentan sin duplicados.
+Canales manuales: presencial, teléfono, oficio, correo, web, móvil, WhatsApp. Guardar `canal` y `fuente`, y diferenciar canal de ingreso del canal usado para notificar.
+10. Dashboard y reportes JasperReports
+10.1 Métricas y fórmulas
+Definir `fecha_inicio` inclusiva y `fecha_fin` exclusiva, zona horaria institucional, población y filtros. Diferenciar cohorte de tickets creados de tickets resueltos durante el período.
+KPI	Definición exacta sugerida
+Recibidos	Tickets con `created_at` en período
+Resueltos	Eventos `RESOLVER` en período; reportar tickets únicos y ciclos por separado
+Cerrados	Eventos `CERRAR` en período
+Pendientes al corte	Tickets creados antes del corte cuyo estado al corte no es final; reconstruir por eventos o snapshot diario
+Tasa resolución cohorte	Tickets creados en período resueltos al corte / tickets creados en período
+Cumplimiento SLA	Ciclos evaluables resueltos dentro de vencimiento / ciclos evaluables resueltos
+Primera respuesta	Primer mensaje/actuación comunicada al ciudadano menos creación, según calendario aplicable
+Tiempo resolución	Resolución menos creación, con tiempo calendario/hábil y pausas justificadas separados
+Tiempo efectivo	Suma de minutos de actuaciones de trabajo, con regla de solapamientos
+Reapertura	Tickets reabiertos / tickets cerrados en cohorte definida
+Resolución primer contacto	Tickets resueltos en primer contacto sin derivación posterior / tickets elegibles
+Derivaciones	Eventos de cambio de departamento por período
+Vencidos al corte	Tickets abiertos al corte cuyo vencimiento efectivo ya pasó
+Evitar promediar promedios: calcular métricas desde datos base. Excluir tickets históricos sin hora exacta de KPI horarios o mostrarlos como «sin precisión». Mantener filtros consistentes entre dashboard y Jasper.
+10.2 Catálogo de reportes
+Código	Nombre	Filtros	Salida
+`TCK-001`	Detalle individual con cronología y evidencias	folio	PDF
+`TCK-002`	Registro de atenciones por período	fechas, canal, tipo, departamento	PDF/XLSX
+`TCK-003`	Pendientes y vencidos	fecha corte, responsable, departamento, SLA	PDF/XLSX
+`TCK-004`	Productividad por responsable	período, departamento, tipo	PDF/XLSX
+`TCK-005`	Cumplimiento de SLA	período, prioridad, categoría, calendario	PDF/XLSX
+`TCK-006`	Tiempos de atención e intervención	período, responsable, categoría	PDF/XLSX
+`TCK-007`	Atenciones por canal	período, canal	PDF/XLSX
+`TCK-008`	Novedades por sector/ruta	período, zona, categoría	PDF/XLSX
+`TCK-009`	Reasignaciones y escalamiento	período, departamento	PDF/XLSX
+`TCK-010`	Consolidado mensual/anual de gestión	período, departamentos	PDF/XLSX
+`TCK-011`	Reincidencias y duplicados	período, cuenta/sector	PDF/XLSX
+`TCK-012`	Materiales y visitas técnicas	período, técnico, tipo	PDF/XLSX
+Usar consultas SQL o vistas parametrizadas, sin concatenación insegura. En JRXML, incluir encabezado institucional, período, filtros, fecha/hora de generación, usuario generador, fuente, folio de reporte y notas metodológicas. Excel debe exportar columnas tipadas y filas detalladas, no solo una captura visual del PDF. Comparar totales con consultas SQL y dashboard. Para datos históricos del libro Excel, crear reporte comparativo solo tras validar equivalencias de categorías y estados.
+10.3 Dashboard
+Tarjetas: recibidos, abiertos, resueltos, cerrados, vencidos, por vencer, primera respuesta promedio, resolución promedio, SLA, reabiertos. Gráficos: evolución temporal, canal, categoría, departamento, prioridad, backlog por antigüedad, mapa/sector si hay georreferencia suficiente. Drill-down desde KPI a bandeja con exactamente los mismos filtros. Aplicar permisos de visibilidad también a agregados para evitar fuga de información.
+11. Seguridad, privacidad y operación
+Reutilizar autenticación y RBAC del ERP, aplicar seguridad a nivel de servicio y fila.
+Principio de mínimo privilegio; evitar exposición de cédulas/teléfonos en listados y logs.
+Clasificar adjuntos y actuaciones internas/visibles al ciudadano; nunca publicar comentarios internos por WhatsApp.
+Registrar auditoría inmutable: actor, acción, antes/después relevante, timestamp, IP/correlación cuando proceda.
+Backups, retención, eliminación lógica y tratamiento de datos según políticas institucionales y normativa aplicable; validar con jurídico/seguridad.
+Observabilidad: métricas de jobs, cola, errores, SLA, tiempos de consulta y exportación.
+Índices y `EXPLAIN ANALYZE` para filtros; exportaciones grandes asíncronas con archivo temporal seguro y caducidad.
+Separar ambiente de pruebas de producción; no usar datos reales de ciudadanos en pruebas automatizadas.
+12. Plan por fases y entregables
+Fase 0 — Descubrimiento y respaldo. Revisar repositorios, versiones, usuarios, departamentos, rutas, JPA, catálogos, reportes, autenticación, consumidores del CRUD y esquema real. Entregar matriz de compatibilidad, diagrama ER actual y plan de migración. Gate: aprobación del inventario y backup restaurable.
+Fase 1 — Núcleo y migraciones. Migraciones incrementales, entidades, DTO, folio, catálogos, workflow, auditoría, roles y pruebas. Gate: crear/consultar/cambiar estado sin pérdida histórica.
+Fase 2 — Asignación mixta. Reglas, cola departamental, supervisor, reasignación y colaboradores. Gate: trazabilidad de derivaciones y permisos por departamento.
+Fase 3 — Seguimiento completo. Actuaciones, horas, visitas, materiales, adjuntos, soluciones, cierre/reapertura. Gate: caso real simulado de varias cuadrillas y solución verificable.
+Fase 4 — SLA y alertas. Calendarios, políticas, pausas, jobs, escalamiento, outbox. Gate: pruebas de límites y feriados.
+Fase 5 — Angular. Bandeja, creación, detalle, supervisión, configuración y manejo de errores. Gate: recorrido E2E completo.
+Fase 6 — Reportes y dashboard. Vistas SQL, JRXML, XLSX, KPIs y conciliación. Gate: dashboard y reportes coinciden por filtros.
+Fase 7 — OpenWA. Inbox/outbox, autenticación, idempotencia, correlación, reintentos y notificaciones. Gate: sin duplicados ni pérdida ante caídas.
+Fase 8 — Migración y producción. Backfill histórico, formación, piloto por departamento, monitoreo, activación gradual, rollback. Gate: aceptación formal funcional/técnica.
+Cada fase entrega migraciones, código, tests, documentación OpenAPI, ejemplos JSON, manual corto, notas de despliegue y evidencia de pruebas. No marcar «implementado» por solo escribir código.
+13. Matriz de pruebas obligatorias
+ID	Escenario	Resultado esperado
+P01	Crear ticket sin cuenta	Permitido para categoría aplicable
+P02	Crear con cuenta inexistente	Validación clara, sin ticket inconsistente
+P03	Dos altas OpenWA con mismo ID	Un ticket, misma respuesta lógica
+P04	Asignación automática sugerida y cambio supervisor	Motivo e historial conservados
+P05	Técnico de otro departamento intenta modificar	403/404 según política
+P06	Dos supervisores reasignan simultáneamente	Una operación gana, otra 409
+P07	Registrar visita con fin anterior a inicio	422, sin escritura parcial
+P08	Registrar material de cantidad negativa	400/422
+P09	Resolver sin solución obligatoria	Rechazado
+P10	Cerrar y reabrir	Ciclos y auditoría íntegros
+P11	Derivar ticket vencido	SLA no se reinicia
+P12	SLA hábil cruza fin de semana/feriado	Vencimiento correcto
+P13	Pausar sin autorización	Rechazado
+P14	Envío OpenWA falla 3 veces	Outbox persiste, reintenta sin duplicar
+P15	Adjunto malicioso o excedido	Rechazado y auditado
+P16	Reporte mensual vs consulta SQL	Totales coinciden
+P17	Histórico DATE sin hora	No inventa hora ni contamina KPI horario
+P18	Antiguo PUT intenta cambiar auditoría/estado	Bloqueado o migrado a comando seguro
+P19	Exportación con permisos restringidos	No revela otros departamentos
+P20	Restauración de respaldo en staging	Datos y relaciones consistentes
+Agregar pruebas unitarias de workflow/SLA, integración PostgreSQL (Testcontainers si infraestructura lo permite), MockMvc REST, seguridad por rol, contratos OpenWA, tests Angular y E2E. Medir rendimiento con datos representativos y pruebas de carga de bandeja, dashboard y exportación.
+14. Criterios de aceptación de la entrega
+Folios únicos y trazables; creación por todos los canales habilitados.
+Asignación mixta con responsable principal y supervisor, cambios auditados.
+Seguimiento completo de visitas, tiempos, colaboradores, materiales, evidencias y soluciones.
+Cierre/reapertura gobernados por estados y permisos; historial inmutable.
+SLA configurables, alertas sin duplicados y reportes coherentes.
+Dashboard y 12 reportes diseñados (priorizar TCK-001/002/003/004/005/010 para primera salida productiva).
+Integración OpenWA idempotente, segura y tolerante a fallos.
+Compatibilidad o migración controlada de consumidores del módulo anterior.
+Pruebas aprobadas, backup/rollback ensayados y documentación operativa entregada.
+15. Instrucciones ejecutables para el agente de programación
+No codificar a ciegas. Inspeccionar `ReclamosApi`, `ReclamosS`, `ReclamosR`, `Reclamos`, `TpreclamoApi`, `TpreclamoServicio`, `TpreclamoR`, `Tpreclamo`, `TpReclamoM`; localizar componentes Angular reales, seguridad, reportes Jasper y esquema SQL.
+Elaborar `docs/tickets/00-diagnostico.md` con dependencias, riesgos, datos existentes y decisiones abiertas; reportar discrepancias con este plan.
+Preparar `docs/tickets/01-modelo-datos.md`, diagrama ER y migraciones Flyway compatibles; no ejecutar cambios destructivos.
+Preparar `docs/tickets/02-api-openapi.yaml` y contratos DTO antes de implementar UI.
+Implementar por vertical slices: crear -> asignar -> actuar -> resolver -> cerrar -> reportar -> integrar. Cada slice incluye tests.
+Mantener lógica de negocio en backend y aplicar transacciones en cada cambio de estado; no confiar en campos de auditoría del frontend.
+Documentar políticas SLA, calendario y mapeo de estados históricos aprobados antes de habilitar métricas.
+Implementar reportes Jasper reutilizando plantillas institucionales; validar SQL con muestras controladas.
+Integrar OpenWA a través de API y outbox; no crear conexiones directas desde OpenWA a tablas del ERP.
+Al terminar cada fase entregar: archivos modificados, migraciones, endpoints, capturas o evidencia de pruebas, riesgos pendientes, procedimiento de despliegue y rollback. No afirmar que está listo para producción sin pruebas E2E y autorización.
+16. Decisiones pendientes para validación institucional
+Departamentos oficiales, catálogo de tipos y reglas de enrutamiento.
+Horarios de servicio, feriados, prioridad de emergencias y SLA aprobados.
+Qué roles pueden cerrar, reabrir, pausar y reasignar tickets.
+Qué tipos de actuación exigen horas, fotografías, materiales y validación ciudadana.
+Política de notificaciones WhatsApp/correo, consentimiento y retención.
+Significado histórico de `reclamos.referencia`, `estado` y `departamento`.
+Estructura de cuenta/abonado/usuario y seguridad real del ERP.
+Diseño y formato institucional de reportes, así como responsables de su aprobación.
+Conclusión: esta especificación constituye el contrato funcional y técnico de referencia para iniciar el diagnóstico y el desarrollo por fases. Los ejemplos SQL/Java/JSON son propuestos, no código verificado ni desplegado.

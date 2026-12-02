@@ -87,7 +87,11 @@ public class InteresBatchService {
         List<FacLite> facturas = facturasR.getSinCobrarLiteByIds(idsUnicos);
         recalcularIntereses(facturas, fechaCorte, ReglaBatch.porDefecto());
 
-        Map<Long, BigDecimal> resultado = tmpRepo.findAllByIdfacturaIn(idsUnicos).stream()
+        if (facturas.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        List<Long> idsElegibles = facturas.stream().map(FacLite::getId).distinct().collect(Collectors.toList());
+        Map<Long, BigDecimal> resultado = tmpRepo.findAllByIdfacturaIn(idsElegibles).stream()
                 .filter(Objects::nonNull)
                 .filter(item -> item.getIdfactura() != null)
                 .collect(Collectors.toMap(

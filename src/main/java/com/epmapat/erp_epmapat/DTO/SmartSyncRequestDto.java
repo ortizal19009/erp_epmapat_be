@@ -8,4 +8,5 @@ public class SmartSyncRequestDto {
     private Long idusuario;
     private Long idemision;
     private List<String> modulos;
+    private boolean incluirHistorialConsumo;
 }

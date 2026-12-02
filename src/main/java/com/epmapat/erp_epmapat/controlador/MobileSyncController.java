@@ -27,7 +27,8 @@ public class MobileSyncController {
         SmartSyncResponseDto response = mobileSyncService.getSmartSyncData(
                 request.getIdusuario(),
                 request.getIdemision(),
-                request.getModulos()
+                request.getModulos(),
+                request.isIncluirHistorialConsumo()
         );
 
         log.info("Smart Sync completado para usuario {}: {} lecturas, {} pliegos",

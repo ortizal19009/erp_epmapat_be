@@ -55,6 +55,48 @@ class FecFacturaPagosTest {
         when(impuestos.findByIdfacturadetalleIn(anyList())).thenReturn(List.of(impuesto("0.99","4")));
         assertEquals(new BigDecimal("1.14"),servicio.construirValidacionSri(1L).get("importeTotal"));
     }
+
+    @Test void conservaElRubro1004AlConsolidarLosRubrosDeFuentes() {
+        RubroxfacR rubros = mock(RubroxfacR.class);
+        ReflectionTestUtils.setField(servicio, "rubroxfacR", rubros);
+        when(rubros.findByIdfactura(1L)).thenReturn(List.of(
+                rubro(1004L, "0.06"), rubro(1006L, "0.08"), rubro(1007L, "0.09")));
+        List<Fec_factura_detalles> persistidos = new ArrayList<>();
+        when(detalles.saveAll(anyList())).thenAnswer(invocacion -> {
+            persistidos.addAll(invocacion.getArgument(0));
+            return persistidos;
+        });
+        when(detalles.findByIdfactura(1L)).thenReturn(persistidos);
+
+        servicio.generarFecFacturaDetalles(1L);
+
+        assertEquals(1, persistidos.size());
+        Fec_factura_detalles consolidado = persistidos.get(0);
+        assertEquals("1004", consolidado.getCodigoprincipal());
+        assertEquals(BigDecimal.ONE, consolidado.getCantidad());
+        assertEquals(0, new BigDecimal("0.23").compareTo(consolidado.getPreciounitario()));
+        verify(impuestos).saveAll(argThat(guardados -> {
+            Iterator<Fec_factura_detalles_impuestos> iterador = guardados.iterator();
+            if (!iterador.hasNext()) {
+                return false;
+            }
+            Fec_factura_detalles_impuestos impuesto = iterador.next();
+            return !iterador.hasNext()
+                    && consolidado.getIdfacturadetalle().equals(impuesto.getIdfacturadetalle())
+                    && new BigDecimal("0.23").compareTo(impuesto.getBaseimponible()) == 0;
+        }));
+    }
+
+    private Rubroxfac rubro(long codigo, String valor) {
+        Rubros rubro = new Rubros();
+        rubro.setIdrubro(codigo);
+        Rubroxfac linea = new Rubroxfac();
+        linea.setIdrubro_rubros(rubro);
+        linea.setCantidad(1F);
+        linea.setValorunitario(new BigDecimal(valor));
+        return linea;
+    }
+
     Fec_factura pendiente(String estado) {
         Fec_facturaR repo = mock(Fec_facturaR.class);
         ReflectionTestUtils.setField(servicio,"dao",repo);

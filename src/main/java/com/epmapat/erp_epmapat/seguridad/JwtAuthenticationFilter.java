@@ -53,7 +53,8 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     }
 
     private boolean requiresWebJwt(String uri) {
-        return uri.equals("/request-audit") || uri.startsWith("/request-audit/")
+        return uri.equals("/api/v1/tickets") || uri.startsWith("/api/v1/tickets/")
+                || uri.equals("/request-audit") || uri.startsWith("/request-audit/")
                 || uri.equals("/api/nc-endosos") || uri.startsWith("/api/nc-endosos/")
                 || uri.startsWith("/usrxmodulos")
                 || uri.startsWith("/ventanas")

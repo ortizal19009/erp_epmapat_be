@@ -17,6 +17,7 @@ import com.epmapat.erp_epmapat.interfaces.FacSinCobrar;
 import com.epmapat.erp_epmapat.modelo.Tmpinteresxfac;
 import com.epmapat.erp_epmapat.repositorio.FacturasR;
 import com.epmapat.erp_epmapat.repositorio.TmpinteresxfacR;
+import com.epmapat.erp_epmapat.utils.InteresUtils;
 
 @Service
 public class TmpinteresxfacService {
@@ -60,6 +61,9 @@ public class TmpinteresxfacService {
 
     @Transactional
     public BigDecimal upsertInteresFactura(Long idfactura) {
+        if (InteresUtils.excluidaDelCalculo(facturasR.findById(idfactura).orElse(null))) {
+            return BigDecimal.ZERO;
+        }
         BigDecimal interes = toBigDecimal(interesServicio.facturaid(idfactura));
         LocalDateTime fechaCorte = LocalDateTime.now();
 
@@ -90,7 +94,7 @@ public class TmpinteresxfacService {
     public BigDecimal findByIdFactura(Long idfactura){
         if (idfactura != null) {
             var factura = facturasR.findById(idfactura).orElse(null);
-            if (factura != null && Boolean.TRUE.equals(factura.getSwinteres())) {
+            if (InteresUtils.excluidaDelCalculo(factura)) {
                 return BigDecimal.ZERO;
             }
         }
@@ -107,7 +111,14 @@ public class TmpinteresxfacService {
 
         // Consultar pendientes no debe crear intereses temporales ni modificar la base.
         // La actualizacion se realiza mediante updateTmpInteresxfac o refreshByIdFacturas.
-        return tmpinteresxfacR.findAllByIdfacturaIn(idfacturas).stream()
+        List<Long> elegibles = facturasR.findAllById(idfacturas).stream()
+                .filter(factura -> !InteresUtils.excluidaDelCalculo(factura))
+                .map(factura -> factura.getIdfactura())
+                .collect(Collectors.toList());
+        if (elegibles.isEmpty()) {
+            return Map.of();
+        }
+        return tmpinteresxfacR.findAllByIdfacturaIn(elegibles).stream()
                 .filter(Objects::nonNull)
                 .filter(item -> item.getIdfactura() != null)
                 .collect(Collectors.toMap(

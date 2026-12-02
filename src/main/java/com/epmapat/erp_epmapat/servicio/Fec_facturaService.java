@@ -513,7 +513,8 @@ public class Fec_facturaService {
 
       List<Rubroxfac> rxf = rubroxfacR.findByIdfactura(idfactura);
 
-      Set<Long> rubrosConsolidar = Set.of(1006L, 1007L);
+      long rubroConservacion = 1004L;
+      Set<Long> rubrosConsolidar = Set.of(rubroConservacion, 1006L, 1007L);
 
       List<Rubroxfac> aConsolidar = rxf.stream()
             .filter(x -> x.getIdrubro_rubros() != null
@@ -539,7 +540,7 @@ public class Fec_facturaService {
       // ---------------------------
       Map<Long, Fec_factura_detalles> detallesPorId = new LinkedHashMap<>();
 
-      // normales (sin 1006/1007)
+      // Rubros distintos de conservación e interés.
       for (Rubroxfac item : normales) {
          Long rubro = item.getIdrubro_rubros().getIdrubro();
          Long idDetalle = buildDetalleId(idfactura, rubro);
@@ -557,22 +558,21 @@ public class Fec_facturaService {
          detallesPorId.put(idDetalle, d);
       }
 
-      // consolidado 1006+1007 -> 1004
+      // Las líneas de conservación comparten el código 1004 en el detalle electrónico.
       BigDecimal suma = aConsolidar.stream()
             .map(this::calcularBaseImponible)
             .reduce(BigDecimal.ZERO, BigDecimal::add);
 
-      boolean hayConsolidado = suma.compareTo(BigDecimal.ZERO) > 0;
+      boolean hayConsolidado = !aConsolidar.isEmpty();
 
       Long idDetalleConsolidado = null;
       if (hayConsolidado) {
-         Long rubroFinal = 1004L;
-         idDetalleConsolidado = buildDetalleId(idfactura, rubroFinal);
+         idDetalleConsolidado = buildDetalleId(idfactura, rubroConservacion);
 
          Fec_factura_detalles d = new Fec_factura_detalles();
          d.setIdfactura(idfactura);
          d.setIdfacturadetalle(idDetalleConsolidado);
-         d.setCodigoprincipal(String.valueOf(rubroFinal));
+         d.setCodigoprincipal(String.valueOf(rubroConservacion));
          d.setCantidad(BigDecimal.ONE);
          d.setPreciounitario(suma);
          d.setDescripcion("ConservaciÃ³n de fuentes");
@@ -635,7 +635,8 @@ public class Fec_facturaService {
       if (hayConsolidado && detalleIdsPersistidos.contains(idDetalleConsolidado)) {
          boolean consolidadoGravaIva = aConsolidar.stream()
                .anyMatch(this::rubroGeneraIva);
-         impuestos.add(crearImpuesto(idDetalleConsolidado, 1004L, suma, consolidadoGravaIva, codigoPorcentajeIva));
+         impuestos.add(crearImpuesto(idDetalleConsolidado, rubroConservacion, suma, consolidadoGravaIva,
+               codigoPorcentajeIva));
       }
 
       if (hayInteres && idDetalleInteres != null && detalleIdsPersistidos.contains(idDetalleInteres)) {
