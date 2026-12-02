@@ -14,6 +14,10 @@ import com.epmapat.erp_epmapat.modelo.Fec_factura;
 import com.epmapat.erp_epmapat.sri.interfaces.fecFacturaDatos;
 
 public interface Fec_facturaR extends JpaRepository<Fec_factura, Long> {
+    @org.springframework.data.jpa.repository.Lock(javax.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT f FROM Fec_factura f WHERE f.idfactura = :idfactura")
+    java.util.Optional<Fec_factura> findForRecreacion(@Param("idfactura") Long idfactura);
+
     @Query(value = "SELECT * FROM fec_factura where estado like ?1 order by idfactura asc limit ?2 ", nativeQuery = true)
     public List<Fec_factura> findByEstado(String estado, Long limit);
 

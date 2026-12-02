@@ -161,8 +161,18 @@ public class Fec_facturaService {
    public Map<String, Object> generarFecFactura(Long idfactura) {
       Map<String, Object> response = new HashMap<>();
       Fecfactura factura = facturasR.forFecfactura(idfactura);
+      if (factura == null) {
+         throw new org.springframework.web.server.ResponseStatusException(
+               org.springframework.http.HttpStatus.UNPROCESSABLE_ENTITY,
+               "No se encontraron datos de origen para generar la factura electrónica " + idfactura);
+      }
       Fec_factura fecFactura = dao.findById(idfactura).orElseGet(Fec_factura::new);
       DefinirProjection definir = definirR.findDefinirWithoutFirma(1L);
+      if (definir == null) {
+         throw new org.springframework.web.server.ResponseStatusException(
+               org.springframework.http.HttpStatus.UNPROCESSABLE_ENTITY,
+               "No existe la configuración del emisor para generar la factura electrónica");
+      }
       String concepto = "OTROS SERVICIOS";
       if (factura.getNrofactura() == null || factura.getNrofactura().isEmpty()) {
          response.put("message", "No se encontro el numero de factura" + idfactura);

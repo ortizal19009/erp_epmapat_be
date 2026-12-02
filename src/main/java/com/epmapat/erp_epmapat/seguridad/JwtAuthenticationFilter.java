@@ -53,6 +53,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     }
 
     private boolean requiresWebJwt(String uri) {
+        if (uri.matches("/fec_factura/[^/]+/recrear")) return true;
         return uri.equals("/api/v1/tickets") || uri.startsWith("/api/v1/tickets/")
                 || uri.equals("/request-audit") || uri.startsWith("/request-audit/")
                 || uri.equals("/api/nc-endosos") || uri.startsWith("/api/nc-endosos/")

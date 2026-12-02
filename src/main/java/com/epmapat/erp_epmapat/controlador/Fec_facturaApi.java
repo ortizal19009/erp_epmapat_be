@@ -51,6 +51,26 @@ public class Fec_facturaApi {
    @Autowired
    private FecMailQueueService fecMailQueueService;
 
+   @Autowired
+   private com.epmapat.erp_epmapat.servicio.FecFacturaRecreacionService recreacionService;
+   @Autowired
+   private com.epmapat.erp_epmapat.seguridad.WebAccessGuard webAccessGuard;
+
+   @PostMapping("/{idfactura}/recrear")
+   public ResponseEntity<?> recrearFactura(@PathVariable Long idfactura,
+         javax.servlet.http.HttpServletRequest request) {
+      webAccessGuard.requireAdmin(request);
+      return ResponseEntity.ok(recreacionService.recrear(idfactura));
+   }
+
+   @ExceptionHandler(org.springframework.web.server.ResponseStatusException.class)
+   public ResponseEntity<Map<String, Object>> errorOperacion(
+         org.springframework.web.server.ResponseStatusException ex) {
+      return ResponseEntity.status(ex.getStatus()).body(Map.of(
+            "code", "FEC_FACTURA_OPERACION",
+            "message", ex.getReason() == null ? "No se pudo completar la operación" : ex.getReason()));
+   }
+
    @Value("${sri.microservice.base-url:http://192.168.0.33:9096}")
    private String sriMicroserviceBaseUrl;
 

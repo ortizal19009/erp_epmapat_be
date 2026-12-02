@@ -17,6 +17,11 @@ public class NcEndosoApi {
  public NcEndosoApi(NcEndosoService service,DataSource dataSource){this.service=service;this.dataSource=dataSource;}
  @GetMapping("/permisos") public List<String> permisos(HttpServletRequest r){return service.permisos(r);}
  @GetMapping("/notas/{id}/disponibilidad") public Map<String,Object> saldo(@PathVariable long id,HttpServletRequest r){service.actor(r,"CONSULTAR");return service.disponibilidad(id);}
+ @GetMapping("/notas/{id}/destinos/{cuenta}/validacion")
+ public NcEndosoService.ValidacionDestino validarDestino(@PathVariable long id,@PathVariable long cuenta,HttpServletRequest r){
+  service.actor(r,"SOLICITAR");
+  return service.validarDestinoDeNota(id,cuenta);
+ }
  @GetMapping public List<Map<String,Object>> lista(@RequestParam(required=false) String estado,@RequestParam(required=false) Long cuenta,@RequestParam(required=false) String desde,@RequestParam(required=false) String hasta,HttpServletRequest r){service.actor(r,"CONSULTAR");return service.listar(estado,cuenta,desde,hasta);}
  @GetMapping("/consulta") public Map<String,Object> consulta(@RequestParam(required=false) String estado,@RequestParam(required=false) Long cuenta,@RequestParam(required=false) String desde,@RequestParam(required=false) String hasta,@RequestParam(defaultValue="0") int page,@RequestParam(defaultValue="20") int size,HttpServletRequest r){service.actor(r,"CONSULTAR");return service.consultar(estado,cuenta,desde,hasta,page,size);}
  @GetMapping("/{id}") public Map<String,Object> uno(@PathVariable long id,HttpServletRequest r){service.actor(r,"CONSULTAR");return service.obtener(id);}

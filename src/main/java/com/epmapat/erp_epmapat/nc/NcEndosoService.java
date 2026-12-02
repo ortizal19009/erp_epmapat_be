@@ -169,7 +169,42 @@ public class NcEndosoService {
  }
  private String fingerprint(Solicitud s){try{var ds=s.destinos().stream().sorted(Comparator.comparing(Destino::cuenta)).map(d->List.of(d.cuenta().toString(),d.valor().setScale(2).toPlainString())).toList();return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(json.writeValueAsBytes(List.of(s.notaOrigenId(),s.documentoRespaldo().trim(),s.referencia().trim(),s.motivo().trim(),ds))));}catch(Exception ex){throw error(HttpStatus.BAD_REQUEST,"Distribucion invalida");}}
  private void validar(Solicitud s){if(s==null||s.notaOrigenId()==null||s.idempotencyKey()==null||s.destinos()==null||s.destinos().isEmpty()||s.destinos().size()>20)throw error(HttpStatus.BAD_REQUEST,"Nota, clave y entre 1 y 20 destinos requeridos");texto(s.documentoRespaldo(),1,120);texto(s.referencia(),1,80);texto(s.motivo(),10,2000);Set<Long> cuentas=new HashSet<>();for(var d:s.destinos()){if(d==null||d.cuenta()==null||!cuentas.add(d.cuenta())||d.valor()==null||d.valor().scale()>2||d.valor().signum()<=0)throw error(HttpStatus.BAD_REQUEST,"Destinos duplicados o importe invalido");}if(total(s).compareTo(maximo)>0)throw error(HttpStatus.BAD_REQUEST,"Supera maximo permitido");}
- private void validarDestinos(Solicitud s,long origen){for(var d:s.destinos()){if(d.cuenta()==origen)throw error(HttpStatus.BAD_REQUEST,"Destino igual a origen");var a=one("SELECT estado,idresponsable FROM abonados WHERE idabonado=? FOR SHARE",d.cuenta());if(!entreTitulares){var o=one("SELECT idresponsable FROM abonados WHERE idabonado=?",origen);if(num(o,"idresponsable")!=num(a,"idresponsable"))throw error(HttpStatus.FORBIDDEN,"Endosos entre titulares no habilitados por politica institucional");}if(num(a,"estado")!=1)throw error(HttpStatus.BAD_REQUEST,"Cuenta destino no activa");}}
+ public record ValidacionDestino(boolean permitido, String mensaje) {}
+
+ public ValidacionDestino validarDestinoDeNota(long notaId, long cuenta) {
+  var nota = one("SELECT idabonado_abonados FROM ntacredito WHERE idntacredito=?", notaId);
+  try {
+   validarDestino(num(nota, "idabonado_abonados"), cuenta);
+   return new ValidacionDestino(true, null);
+  } catch (ResponseStatusException ex) {
+   if (ex.getStatus() == HttpStatus.BAD_REQUEST || ex.getStatus() == HttpStatus.FORBIDDEN) {
+    return new ValidacionDestino(false, ex.getReason());
+   }
+   throw ex;
+  }
+ }
+
+ private void validarDestinos(Solicitud solicitud, long origen) {
+  for (Destino destino : solicitud.destinos()) {
+   validarDestino(origen, destino.cuenta());
+  }
+ }
+
+ private void validarDestino(long origen, long destino) {
+  if (destino == origen) {
+   throw error(HttpStatus.BAD_REQUEST, "La cuenta destino es la misma cuenta de origen.");
+  }
+  var cuenta = one("SELECT estado,idresponsable FROM abonados WHERE idabonado=? FOR SHARE", destino);
+  if (num(cuenta, "estado") != 1) {
+   throw error(HttpStatus.BAD_REQUEST, "La cuenta destino no está activa para recibir endosos.");
+  }
+  if (!entreTitulares) {
+   var cuentaOrigen = one("SELECT idresponsable FROM abonados WHERE idabonado=?", origen);
+   if (num(cuentaOrigen, "idresponsable") != num(cuenta, "idresponsable")) {
+    throw error(HttpStatus.FORBIDDEN, "La cuenta destino tiene un responsable distinto al de la cuenta de origen.");
+   }
+  }
+ }
  private void validarNota(Map<String,Object> n){var cuenta=one("SELECT estado FROM abonados WHERE idabonado=? FOR SHARE",num(n,"idabonado_abonados"));if(num(cuenta,"estado")!=1)throw error(HttpStatus.CONFLICT,"Cuenta origen inactiva");if(num(n,"estado")!=1||n.get("fechaeliminacion")!=null||"ENDOSO".equals(n.get("tipo_origen")))throw error(HttpStatus.CONFLICT,"Nota inactiva o derivada; no elegible para endoso");}
  private BigDecimal total(Solicitud s){return s.destinos().stream().map(Destino::valor).reduce(BigDecimal.ZERO,BigDecimal::add).setScale(2,RoundingMode.UNNECESSARY);}
  private void detalles(long id,Solicitud s){for(var d:s.destinos())db.update("INSERT INTO nc_endoso_detalle(endoso_id,cuenta_destino,monto) VALUES(?,?,?)",id,d.cuenta(),d.valor());}
